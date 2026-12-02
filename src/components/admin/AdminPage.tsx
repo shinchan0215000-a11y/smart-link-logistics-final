@@ -8,152 +8,79 @@ import {
   Phone,
   RefreshCw,
   Search,
-  ShieldCheck,
 } from 'lucide-react';
 import { COMPANY_INFO } from '../../data/companyData';
-import type { InquiryRecord } from '../../lib/supabase';
-
-interface AdminStatus {
-  configured: boolean;
-  mode: 'env' | 'claimed' | 'unclaimed';
-  supabaseConfigured: boolean;
-}
+import { isSupabaseClientConfigured, supabase, type InquiryRecord } from '../../lib/supabase';
 
 interface AdminPageProps {
   onNavigateHome: () => void;
 }
 
-export default function AdminPage({ onNavigateHome }: AdminPageProps) {
-  const [status, setStatus] = useState<AdminStatus | null>(null);
-  const [statusError, setStatusError] = useState('');
-  const [token, setToken] = useState<string | null>(null);
+const EXPECTED_ADMIN_PASSWORD =
+  (import.meta.env.VITE_ADMIN_PASSWORD || '').trim() || 'SmartLink#Admin2026!';
 
+export default function AdminPage({ onNavigateHome }: AdminPageProps) {
+  const [authenticated, setAuthenticated] = useState(false);
   const [password, setPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
   const [authError, setAuthError] = useState('');
-  const [authLoading, setAuthLoading] = useState(false);
 
   const [inquiries, setInquiries] = useState<InquiryRecord[]>([]);
   const [loadingInquiries, setLoadingInquiries] = useState(false);
   const [inquiriesError, setInquiriesError] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
 
-  const loadStatus = useCallback(async () => {
-    setStatusError('');
-    try {
-      const res = await fetch('/api/admin/status');
-      if (!res.ok) {
-        throw new Error('Unable to reach admin status service.');
-      }
-      const data = (await res.json()) as AdminStatus;
-      setStatus(data);
-    } catch (err) {
-      setStatusError(err instanceof Error ? err.message : 'Unable to check admin configuration.');
+  const fetchInquiries = useCallback(async () => {
+    if (!supabase || !isSupabaseClientConfigured) {
+      setInquiriesError(
+        'Supabase is not configured. Please set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY.'
+      );
+      return;
     }
-  }, []);
 
-  useEffect(() => {
-    void loadStatus();
-  }, [loadStatus]);
-
-  const fetchInquiries = useCallback(async (authToken: string) => {
     setLoadingInquiries(true);
     setInquiriesError('');
     try {
-      const res = await fetch('/api/admin/inquiries', {
-        headers: {
-          Authorization: `Bearer ${authToken}`,
-        },
-      });
-      const body = (await res.json().catch(() => ({}))) as {
-        inquiries?: InquiryRecord[];
-        error?: string;
-      };
+      const { data, error } = await supabase
+        .from('inquiries')
+        .select('id, name, email, phone, service, message, created_at')
+        .order('created_at', { ascending: false });
 
-      if (res.status === 401) {
-        setToken(null);
-        setAuthError('Your session expired. Please sign in again.');
-        return;
+      if (error) {
+        throw new Error(error.message || 'Failed to load inquiries from Supabase.');
       }
 
-      if (!res.ok) {
-        throw new Error(body.error || 'Failed to load inquiries.');
-      }
-
-      setInquiries(Array.isArray(body.inquiries) ? body.inquiries : []);
+      setInquiries((data ?? []) as InquiryRecord[]);
     } catch (err) {
-      setInquiriesError(err instanceof Error ? err.message : 'Failed to load inquiries.');
+      setInquiriesError(
+        err instanceof Error ? err.message : 'Failed to load inquiries from Supabase.'
+      );
     } finally {
       setLoadingInquiries(false);
     }
   }, []);
 
   useEffect(() => {
-    if (token) {
-      void fetchInquiries(token);
+    if (authenticated) {
+      void fetchInquiries();
     }
-  }, [token, fetchInquiries]);
+  }, [authenticated, fetchInquiries]);
 
-  const handleLogin = async (e: React.FormEvent<HTMLFormElement>) => {
+  const handleLogin = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setAuthError('');
+
     if (!password) {
       setAuthError('Please enter the admin password.');
       return;
     }
 
-    setAuthLoading(true);
-    try {
-      const res = await fetch('/api/admin/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ password }),
-      });
-      const body = (await res.json().catch(() => ({}))) as { token?: string; error?: string };
-      if (!res.ok || !body.token) {
-        throw new Error(body.error || 'Authentication failed.');
-      }
-      setToken(body.token);
-      setPassword('');
-    } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Authentication failed.');
-    } finally {
-      setAuthLoading(false);
-    }
-  };
-
-  const handleSetup = async (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    setAuthError('');
-    if (password.length < 6) {
-      setAuthError('Password must be at least 6 characters.');
-      return;
-    }
-    if (password !== confirmPassword) {
-      setAuthError('Passwords do not match.');
+    if (password !== EXPECTED_ADMIN_PASSWORD) {
+      setAuthError('Incorrect admin password.');
       return;
     }
 
-    setAuthLoading(true);
-    try {
-      const res = await fetch('/api/admin/setup', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ password }),
-      });
-      const body = (await res.json().catch(() => ({}))) as { token?: string; error?: string };
-      if (!res.ok || !body.token) {
-        throw new Error(body.error || 'Unable to set admin password.');
-      }
-      setToken(body.token);
-      setPassword('');
-      setConfirmPassword('');
-      void loadStatus();
-    } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Unable to set admin password.');
-    } finally {
-      setAuthLoading(false);
-    }
+    setAuthenticated(true);
+    setPassword('');
   };
 
   const filteredInquiries = useMemo(() => {
@@ -207,11 +134,11 @@ export default function AdminPage({ onNavigateHome }: AdminPageProps) {
             </div>
           </div>
 
-          {token && (
+          {authenticated && (
             <button
               type="button"
               onClick={() => {
-                setToken(null);
+                setAuthenticated(false);
                 setInquiries([]);
                 setInquiriesError('');
               }}
@@ -225,36 +152,20 @@ export default function AdminPage({ onNavigateHome }: AdminPageProps) {
       </header>
 
       <main className="mx-auto max-w-7xl px-6 py-12 lg:py-16">
-        {!token ? (
+        {!authenticated ? (
           <div className="mx-auto max-w-md rounded-2xl border border-slate-800/80 bg-[#081022] p-8 shadow-2xl space-y-6">
             <div className="space-y-2">
               <div className="inline-flex h-11 w-11 items-center justify-center rounded-xl bg-cyan-500/10 text-cyan-400">
-                {status?.mode === 'unclaimed' ? (
-                  <ShieldCheck className="h-5 w-5" />
-                ) : (
-                  <Lock className="h-5 w-5" />
-                )}
+                <Lock className="h-5 w-5" />
               </div>
               <h1 className="font-display text-2xl font-bold text-slate-50">
-                {status?.mode === 'unclaimed'
-                  ? 'Set Admin Portal Password'
-                  : 'Admin Inquiries Sign In'}
+                Admin Inquiries Sign In
               </h1>
               <p className="text-sm leading-relaxed text-slate-400">
-                {status?.mode === 'unclaimed'
-                  ? 'No ADMIN_PASSWORD secret is configured yet. Create an administrator password to protect access to submitted customer inquiries.'
-                  : `Enter your administrator password to view customer inquiries submitted to ${COMPANY_INFO.name}.`}
+                Enter your administrator password to view customer inquiries submitted to{' '}
+                {COMPANY_INFO.name}.
               </p>
             </div>
-
-            {statusError && (
-              <div
-                role="alert"
-                className="rounded-lg border border-rose-500/40 bg-rose-950/30 px-4 py-3 text-xs font-medium text-rose-200"
-              >
-                {statusError}
-              </div>
-            )}
 
             {authError && (
               <div
@@ -265,76 +176,30 @@ export default function AdminPage({ onNavigateHome }: AdminPageProps) {
               </div>
             )}
 
-            {status === null && !statusError ? (
-              <p className="text-xs text-slate-400">Checking admin configuration...</p>
-            ) : status?.mode === 'unclaimed' ? (
-              <form onSubmit={handleSetup} className="space-y-4">
-                <div className="space-y-1.5">
-                  <label htmlFor="setup-password" className="block text-xs font-medium text-slate-300">
-                    Create Admin Password *
-                  </label>
-                  <input
-                    id="setup-password"
-                    type="password"
-                    autoComplete="new-password"
-                    required
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Minimum 6 characters"
-                    className="w-full rounded-lg border border-slate-700/80 bg-[#040814] px-4 py-3 text-sm text-slate-100 placeholder:text-slate-500 focus:border-cyan-400 focus:outline-none"
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <label htmlFor="confirm-password" className="block text-xs font-medium text-slate-300">
-                    Confirm Password *
-                  </label>
-                  <input
-                    id="confirm-password"
-                    type="password"
-                    autoComplete="new-password"
-                    required
-                    value={confirmPassword}
-                    onChange={(e) => setConfirmPassword(e.target.value)}
-                    placeholder="Re-enter password"
-                    className="w-full rounded-lg border border-slate-700/80 bg-[#040814] px-4 py-3 text-sm text-slate-100 placeholder:text-slate-500 focus:border-cyan-400 focus:outline-none"
-                  />
-                </div>
-                <button
-                  type="submit"
-                  disabled={authLoading}
-                  className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-cyan-500 px-5 py-3 text-sm font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-60 transition-colors cursor-pointer"
-                >
-                  <ShieldCheck className="h-4 w-4" />
-                  <span>{authLoading ? 'Saving Password...' : 'Save Password & View Inquiries'}</span>
-                </button>
-              </form>
-            ) : (
-              <form onSubmit={handleLogin} className="space-y-4">
-                <div className="space-y-1.5">
-                  <label htmlFor="admin-password" className="block text-xs font-medium text-slate-300">
-                    Admin Password *
-                  </label>
-                  <input
-                    id="admin-password"
-                    type="password"
-                    autoComplete="current-password"
-                    required
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Enter admin password"
-                    className="w-full rounded-lg border border-slate-700/80 bg-[#040814] px-4 py-3 text-sm text-slate-100 placeholder:text-slate-500 focus:border-cyan-400 focus:outline-none"
-                  />
-                </div>
-                <button
-                  type="submit"
-                  disabled={authLoading}
-                  className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-cyan-500 px-5 py-3 text-sm font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-60 transition-colors cursor-pointer"
-                >
-                  <Lock className="h-4 w-4" />
-                  <span>{authLoading ? 'Verifying...' : 'Sign In'}</span>
-                </button>
-              </form>
-            )}
+            <form onSubmit={handleLogin} className="space-y-4">
+              <div className="space-y-1.5">
+                <label htmlFor="admin-password" className="block text-xs font-medium text-slate-300">
+                  Admin Password *
+                </label>
+                <input
+                  id="admin-password"
+                  type="password"
+                  autoComplete="current-password"
+                  required
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Enter admin password"
+                  className="w-full rounded-lg border border-slate-700/80 bg-[#040814] px-4 py-3 text-sm text-slate-100 placeholder:text-slate-500 focus:border-cyan-400 focus:outline-none"
+                />
+              </div>
+              <button
+                type="submit"
+                className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-cyan-500 px-5 py-3 text-sm font-semibold text-slate-950 hover:bg-cyan-400 transition-colors cursor-pointer"
+              >
+                <Lock className="h-4 w-4" />
+                <span>Sign In</span>
+              </button>
+            </form>
           </div>
         ) : (
           <div className="space-y-8">
@@ -369,7 +234,7 @@ export default function AdminPage({ onNavigateHome }: AdminPageProps) {
                 </div>
                 <button
                   type="button"
-                  onClick={() => void fetchInquiries(token)}
+                  onClick={() => void fetchInquiries()}
                   disabled={loadingInquiries}
                   className="inline-flex items-center gap-2 rounded-lg border border-slate-700/80 bg-[#081022] px-4 py-2.5 text-xs font-medium text-slate-200 hover:border-cyan-400 hover:text-cyan-300 disabled:opacity-60 transition-colors cursor-pointer"
                 >

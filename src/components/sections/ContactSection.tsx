@@ -60,24 +60,15 @@ export default function ContactSection() {
 
     setSubmitting(true);
     try {
-      if (supabase) {
-        const { error: insertError } = await supabase.from('inquiries').insert([payload]);
-        if (insertError) {
-          throw new Error(insertError.message || 'Unable to submit inquiry to Supabase.');
-        }
-      } else {
-        const res = await fetch('/api/inquiries', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-        });
-        const body = (await res.json().catch(() => ({}))) as { error?: string };
-        if (!res.ok) {
-          throw new Error(
-            body.error ||
-              'Supabase is not configured. Please set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY.'
-          );
-        }
+      if (!supabase) {
+        throw new Error(
+          'Supabase is not configured. Please set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in your environment variables.'
+        );
+      }
+
+      const { error: insertError } = await supabase.from('inquiries').insert([payload]);
+      if (insertError) {
+        throw new Error(insertError.message || 'Unable to submit inquiry to Supabase.');
       }
 
       setSubmittedDetails(payload);
